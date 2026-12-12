@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SSI FastConnect Trading – Golden Dataset v1",
+  "description": "Mỗi dòng JSONL chứa một hội thoại và đáp án cho yêu cầu cuối của người dùng.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["metadata", "input", "ground_truth", "annotation"],
+  "properties": {
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conversation"],
+      "properties": {
+        "conversation": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/message" },
+          "contains": { "properties": { "role": { "const": "user" } } }
+        }
+      }
+    },
+    "ground_truth": { "$ref": "#/$defs/answer" },
+    "annotation": { "$ref": "#/$defs/annotation" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ground_truth": { "properties": {
+        "status": { "enum": ["ready", "needs_input"] }
+      } } } },
+      "then": { "properties": { "metadata": { "properties": {
+        "api_category": { "type": "string" }
+      } } } },
+      "else": { "properties": { "annotation": { "properties": {
+        "parameter_sources": { "maxProperties": 0 }
+      } } } }
+    },
+    {
+      "if": { "properties": { "ground_truth": { "properties": {
+        "status": { "const": "no_match" }
+      } } } },
+      "then": { "properties": { "metadata": { "properties": {
+        "api_category": { "type": "null" }
+      } } } }
+    }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "fieldName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "scenario_id", "language", "api_category", "difficulty", "test_type"],
+      "properties": {
+        "sample_id": { "type": "string", "pattern": "^SSI-[0-9]{4}-(VI|EN)-[0-9]{2}$" },
+        "scenario_id": { "type": "string", "pattern": "^SSI-[0-9]{4}$" },
+        "language": { "enum": ["vi", "en"] },
+        "api_category": {
+          "enum": [
+            "authentication", "account_inquiry", "trading_order", "cash_transaction",
+            "stock_transfer", "rights_subscription", "conditional_order", null
+          ]
+        },
+        "difficulty": { "enum": ["easy", "medium", "hard"] },
+        "test_type": {
+          "enum": [
+            "direct_intent", "semantic_understanding", "multi_turn", "missing_parameters",
+            "context_correction", "intent_switching", "ambiguous_intent", "out_of_scope",
+            "parameter_normalization", "similar_api", "noisy_input"
+          ]
+        },
+        "tags": {
+          "description": "Các đặc điểm bổ sung của hội thoại. Mỗi thẻ xuất hiện tối đa một lần.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "slang", "abbreviation", "typo", "no_diacritics", "code_switching",
+              "context_correction", "intent_switching", "context_carryover", "multi_turn",
+              "numeric_normalization", "date_normalization"
+            ]
+          }
+        }
+      },
+      "if": { "properties": { "language": { "const": "vi" } } },
+      "then": { "properties": { "sample_id": { "pattern": "-VI-" } } },
+      "else": { "properties": { "sample_id": { "pattern": "-EN-" } } }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "content"],
+      "properties": {
+        "role": { "enum": ["user", "assistant"] },
+        "content": { "$ref": "#/$defs/text" }
+      }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "endpoint"],
+      "properties": {
+        "method": { "enum": ["GET", "POST"] },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^/api/v2/(Trading|cash|stock|ors|fco)/[A-Za-z0-9_]+$"
+        }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "expected_api", "parameters", "missing_required"],
+      "properties": {
+        "status": { "enum": ["ready", "needs_input", "ambiguous", "no_match"] },
+        "expected_api": { "anyOf": [{ "$ref": "#/$defs/api" }, { "type": "null" }] },
+        "parameters": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/fieldName" },
+          "properties": {
+            "account": { "$ref": "#/$defs/text" },
+            "instrumentID": { "$ref": "#/$defs/text" },
+            "quantity": { "type": "number" }
+          },
+          "additionalProperties": { "not": { "type": "null" } }
+        },
+        "missing_required": {
+          "type": ["array", "null"],
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/fieldName" }
+        }
+      },
+      "if": {
+        "properties": {
+          "expected_api": {
+            "const": { "method": "POST", "endpoint": "/api/v2/fco/neworder" }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "parameters": { "properties": { "price": { "type": "string" } } }
+        }
+      },
+      "else": {
+        "properties": {
+          "parameters": { "properties": { "price": { "type": "number" } } }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "status": { "const": "ready" },
+            "expected_api": { "type": "object" },
+            "missing_required": { "const": [] }
+          }
+        },
+        {
+          "properties": {
+            "status": { "const": "needs_input" },
+            "expected_api": { "type": "object" },
+            "missing_required": { "type": "array", "minItems": 1 }
+          }
+        },
+        {
+          "properties": {
+            "status": { "enum": ["ambiguous", "no_match"] },
+            "expected_api": { "type": "null" },
+            "parameters": { "maxProperties": 0 },
+            "missing_required": { "type": "null" }
+          }
+        }
+      ]
+    },
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parameter_sources", "annotation_note", "source", "review_status"],
+      "properties": {
+        "parameter_sources": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/fieldName" },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "annotation_note": { "$ref": "#/$defs/text" },
+        "source": {
+          "const": "https://guide.ssi.com.vn/ssi-products/tieng-viet/fastconnect-trading/danh-sach-cac-api"
+        },
+        "review_status": { "enum": ["draft", "needs_review", "verified", "rejected"] }
+      }
+    }
+  }
+}
